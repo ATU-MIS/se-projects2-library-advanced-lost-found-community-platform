@@ -1,0 +1,72 @@
+graph TD
+    %% ======================
+    %% Stil Tanımlari
+    %% ======================
+    classDef success fill:#d4edda,stroke:#155724,stroke-width:2px;
+    classDef fail fill:#f8d7da,stroke:#721c24,stroke-width:2px;
+    classDef process fill:#e2e3e5,stroke:#383d41,stroke-width:1px;
+    classDef decision fill:#fff3cd,stroke:#856404,stroke-width:1px;
+    classDef external fill:#d1ecf1,stroke:#0c5460,stroke-width:1px;
+
+    %% ======================
+    %% Baslangic
+    %% ======================
+    Start((Basla))
+    Start --> Req[Client Kitap Odunc Alma Istegi]
+
+    %% ======================
+    %% Idempotency
+    %% ======================
+    Req --> Idem{Idempotency Kontrolu}:::decision
+    Idem -- Tekrar --> Cached[Cache Onceki Sonuc]:::process
+
+    %% ======================
+    %% Loan Service Kurallari
+    %% ======================
+    Idem -- Yeni --> Rules{Loan Service Kurallari}:::decision
+
+    Rules -- Hesap Pasif --> Err1[LC001 Uyelik Pasif]:::fail
+    Rules -- Limit Asildi --> Err2[LC002 Limit Asildi]:::fail
+    Rules -- Gecikmis Kitap --> Err3[LC003 Gecikmis Kitap]:::fail
+
+    %% ======================
+    %% Book Service Entegrasyon
+    %% ======================
+    Rules -- Uygun --> CB{Circuit Breaker Acik mi}:::decision
+
+    CB -- Acik --> Err7[BS503 Book Service Kapali]:::fail
+    CB -- Kapali --> Retry[Retry Politikasi]:::process
+
+    Retry --> Stock{Stok Durumu}:::decision
+
+    Stock -- Yok --> Err4[BS404 Kitap Yok]:::fail
+    Stock -- Rezerve --> Err5[BS409 Kitap Rezerve]:::fail
+
+    %% ======================
+    %% Transaction Baslangic
+    %% ======================
+    Stock -- Musait --> Lock[DB Lock Kitap]:::process
+    Lock --> Update[Book Repo Durum Loaned]:::process
+    Update --> Assign[Book Repo Uyeye Ata]:::process
+
+    %% ======================
+    %% Loan Kaydi
+    %% ======================
+    Assign --> Calc[Teslim Tarihi Hesapla]:::process
+    Calc --> Tx{Transaction Commit}:::decision
+
+    Tx -- Basarisiz --> Comp[Compensate Kitap Durumu Geri Al]:::process
+    Comp --> Err6[SYS500 Sistem Hatasi]:::fail
+
+    %% ======================
+    %% Event Driven
+    %% ======================
+    Tx -- Basarili --> Event[LoanCreated Event]:::external
+    Event --> Notify[Notification Service]:::process
+    Event --> Metric[Monitoring Metric]:::process
+    Event --> Audit[Audit Log]:::process
+
+    %% ======================
+    %% Bitis
+    %% ======================
+    Notify --> Success([Odunc Alma Basarili]):::success
